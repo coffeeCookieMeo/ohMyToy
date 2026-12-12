@@ -2,6 +2,12 @@
 
 PBZHealthTrace 在游戏里只读采样本地玩家的生命值和暂停状态。Python 程序从本地文件读取样本，在终端输出 `visual-hit` JSON 作为模拟反馈。全程不连接控制器或网络。
 
+## Windows 桌面版
+
+双击 `PBZ-Preview.exe` 即可使用，无需安装 Python。点击“回放示例”可离线检查一次 150 点掉血。实时预览需要本机已安装并启用下文的 UE4SS 和采样 Mod，桌面版不会修改游戏文件。
+
+点击“启动游戏”通过 Steam 打开游戏，或直接切回正在运行的游戏。进入存档后按 **F9** 开始采样，再按一次停止。采样期间优先显示游戏数据。连续两秒没有新数据时，窗口保留最后的血量和计数，下一份录制会自动重置。关闭窗口只退出预览。
+
 ## 回放一次实战掉血
 
 ```powershell
@@ -39,4 +45,11 @@ python -B pbz_replay.py $trace.FullName
 ```powershell
 python -B -m unittest -v
 npx --yes --package=fengari-node-cli fengari tests/health_trace.lua
+```
+
+在包含 Tk 的 Windows x64 Python 3.13 环境中可重新打包，生成文件位于 `dist/PBZ-Preview.exe`。
+
+```powershell
+py -3.13 -m pip install pyinstaller==6.22.3 pillow==13.0.0
+py -3.13 build_windows.py
 ```
