@@ -1,6 +1,52 @@
+import io
+import json
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from pbz_replay import DamageReplay, Sample
+from pbz_replay import DamageReplay, Sample, replay_lines, watch
+
+
+class CaptureTests(unittest.TestCase):
+    capture = Path(__file__).parent / "examples" / "pbz-hit.jsonl"
+    hit = {"type": "visual-hit", "seq": 110, "damage": 150, "hp": 2889}
+
+    def test_game_capture(self):
+        with self.capture.open(encoding="utf-8") as trace, redirect_stdout(io.StringIO()) as output:
+            replay_lines(trace, DamageReplay())
+        self.assertEqual(json.loads(output.getvalue()), self.hit)
+
+    def test_watch_skips_old_files_waits_for_newline_and_resets_on_new_trace(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = self.capture.read_bytes()
+            (root / "pbz-health-old.jsonl").write_bytes(data)
+            first = root / "pbz-health-first.jsonl"
+            second = root / "pbz-health-second.jsonl"
+            output = io.StringIO()
+            polls = 0
+
+            def write_next(_):
+                nonlocal polls
+                polls += 1
+                if polls == 1:
+                    first.write_bytes(data.rstrip()[:-2])
+                elif polls == 7:
+                    self.assertEqual(output.getvalue(), "")
+                    with first.open("ab") as stream:
+                        stream.write(data.rstrip()[-2:] + b"\n")
+                elif polls == 9:
+                    self.assertEqual(json.loads(output.getvalue()), self.hit)
+                    second.write_bytes(data)
+                elif polls == 12:
+                    raise KeyboardInterrupt
+
+            with patch("pbz_replay.time.sleep", side_effect=write_next), redirect_stdout(output), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+                watch(root)
+            self.assertEqual([json.loads(s) for s in output.getvalue().splitlines()], [self.hit] * 2)
 
 
 class DamageReplayTests(unittest.TestCase):

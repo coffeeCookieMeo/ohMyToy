@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import os
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -62,25 +64,73 @@ class DamageReplay:
         }
 
 
+def replay_lines(trace, replay, *, live=False):
+    """Read available rows. A live writer may still be completing its last row."""
+    number = 0
+    while True:
+        if live:
+            offset = trace.tell()
+        line = trace.readline()
+        if not line:
+            return
+        if live and not line.endswith("\n"):
+            trace.seek(offset)
+            return
+        number += 1
+        if not line.strip():
+            continue
+        try:
+            event = replay.accept(Sample.parse(json.loads(line)))
+        except ValueError as error:
+            location = f"offset {offset}" if live else f"line {number}"
+            raise ValueError(f"{location}: {error}") from error
+        if event is not None:
+            print(json.dumps(event), flush=True)
+
+
+def watch(directory):
+    if not directory.is_dir():
+        raise OSError(f"TEMP directory does not exist: {directory}")
+    pattern = "pbz-health-*.jsonl"
+    seen = set(directory.glob(pattern))
+    print("Waiting for a new F9 recording. Press Ctrl+C to quit.", file=sys.stderr, flush=True)
+    trace = None
+    try:
+        while True:
+            new = set(directory.glob(pattern)) - seen
+            if new:
+                path = max(new, key=lambda p: p.stat().st_mtime_ns)
+                if trace:
+                    trace.close()
+                trace = path.open(encoding="utf-8")
+                replay = DamageReplay()
+                seen.update(new)
+                print(f"Following {path.name}", file=sys.stderr, flush=True)
+            for _ in range(5):
+                if trace:
+                    replay_lines(trace, replay, live=True)
+                time.sleep(0.1)
+    finally:
+        if trace:
+            trace.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("trace", type=Path, help="recorded or synthetic JSONL")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("trace", nargs="?", type=Path, help="recorded or synthetic JSONL")
+    source.add_argument("--live", action="store_true", help="watch new F9 recordings in TEMP")
     args = parser.parse_args()
-    replay = DamageReplay()
     try:
+        if args.live:
+            if not os.getenv("TEMP"):
+                parser.error("TEMP is not set")
+            return watch(Path(os.environ["TEMP"]))
         with args.trace.open(encoding="utf-8") as trace:
-            for number, line in enumerate(trace, 1):
-                if not line.strip():
-                    continue
-                try:
-                    event = replay.accept(Sample.parse(json.loads(line)))
-                except ValueError as error:
-                    replay.previous = None
-                    print(f"line {number}: {error}", file=sys.stderr)
-                    return 1
-                if event is not None:
-                    print(json.dumps(event))
-    except OSError as error:
+            replay_lines(trace, DamageReplay())
+    except KeyboardInterrupt:
+        return 0
+    except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
     return 0
