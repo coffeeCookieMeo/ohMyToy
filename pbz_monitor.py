@@ -1,10 +1,8 @@
 """Read only growing F9 traces. The monitor never opens a game process."""
-import json
 import re
-import time
 from pathlib import Path
 
-from pbz_replay import DamageReplay, Sample
+from telemetry.health import TraceMonitor
 
 
 def steam_game():
@@ -45,65 +43,8 @@ def mod_status(folder):
     return "Mod 已启用"
 
 
-class Monitor:
+class Monitor(TraceMonitor):
+    """Keep the PBZ desktop API stable while scoping it to the PBZ adapter."""
+
     def __init__(self, directory):
-        self.directory = directory
-        self.path = None
-        self.offset = 0
-        self.replay = DamageReplay()
-        self.last_update = None
-        self.sizes = self.scan()
-        self.next_scan = 0
-
-    def scan(self):
-        sizes = {}
-        for path in self.directory.glob("pbz-health-*.jsonl"):
-            try:
-                if path.is_file() and not path.is_symlink():
-                    sizes[path] = path.stat().st_size
-            except OSError:
-                continue
-        return sizes
-
-    def poll(self):
-        now = time.monotonic()
-        if now >= self.next_scan:
-            sizes = self.scan()
-            previous = self.sizes
-            changed = [p for p, size in sizes.items() if previous.get(p) != size]
-            self.sizes = sizes
-            self.next_scan = now + 0.5
-            if changed:
-                path = max(changed, key=lambda p: (p != self.path, p.stat().st_mtime_ns))
-                if path != self.path or sizes[path] < self.offset:
-                    # Skip history if attaching to an already active session.
-                    self.offset = previous.get(path, 0) if path != self.path else 0
-                    if self.offset > sizes[path]:
-                        self.offset = 0
-                    self.path = path
-                    self.replay = DamageReplay()
-                    self.last_update = None
-        if not self.path:
-            return []
-        updates = []
-        try:
-            with self.path.open("rb") as trace:
-                trace.seek(self.offset)
-                for _ in range(256):
-                    row = trace.readline(4096)
-                    if not row.endswith(b"\n"):
-                        if len(row) >= 4096:
-                            raise ValueError("Oversized row")
-                        break
-                    self.offset = trace.tell()
-                    sample = Sample.parse(json.loads(row))
-                    event = self.replay.accept(sample)
-                    if sample is self.replay.previous:
-                        self.last_update = now
-                        updates.append((sample, event))
-        except FileNotFoundError:
-            self.path = None
-        except ValueError:
-            self.replay = DamageReplay()
-            raise
-        return updates
+        super().__init__(directory, "pbz")

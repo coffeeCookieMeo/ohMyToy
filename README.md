@@ -1,6 +1,8 @@
-# ohMyToy · 影之刃零受击反馈实验
+# ohMyToy · UE 游戏生命值遥测
 
-PBZHealthTrace 在游戏里只读采样本地玩家的生命值和暂停状态。Python 程序从本地文件读取样本，在终端输出 `visual-hit` JSON 作为模拟反馈。全程不连接控制器或网络。
+UE4SS 适配器在游戏线程只读采样本地玩家的生命值和暂停状态，写入按游戏区分的 JSONL 文件。Python 回放工具从本地文件读取样本，在终端输出 `visual-hit` JSON。采样与离线回放都不依赖画面识别、网络或设备。
+
+目前提供《影之刃零》适配器。新增游戏请参考[适配器开发说明](adapters/README.md)。这里只通用了采样和掉血判定，游戏的对象路径、属性名和 UE4SS 版本兼容性仍需逐个验证。
 
 ## Windows 桌面版
 
@@ -22,7 +24,7 @@ python -B pbz_replay.py examples/pbz-hit.jsonl
 
 ## 在游戏里录制和预览
 
-1. 在游戏关闭时，把 `mods/PBZHealthTrace` 复制到已配置的 `ue4ss/Mods/` 中，在 `Mods/mods.txt` 里启用 `PBZHealthTrace : 1`。本次测试的加载器位于游戏目录下的 `platform/steam/ue4ss`。需要支持[游戏线程定时器](https://docs.ue4ss.com/lua-api/global-functions/delayedactions.html)的 UE4SS。
+1. 在游戏关闭时，把仓库已生成的 `mods/PBZHealthTrace` 复制到已配置的 `ue4ss/Mods/` 中，在 `Mods/mods.txt` 里启用 `PBZHealthTrace : 1`。本次测试的加载器位于游戏目录下的 `platform/steam/ue4ss`。需要支持[游戏线程定时器](https://docs.ue4ss.com/lua-api/global-functions/delayedactions.html)的 UE4SS。
 2. 在仓库根目录执行 `python -B pbz_replay.py --live`。看到等待提示后，进入游戏按 **F9** 开始。预览仅跟踪启动后新建的录制文件，已有文件请用回放命令读取。
 3. 再按 **F9** 停止录制。预览进程会继续等待下一次录制，按 **Ctrl+C** 退出预览。录制与预览独立运行。
 4. 在 `UE4SS.log` 中搜索 `[PBZHealthTrace]` 查看文件路径和采样状态。文件名使用 UTC 时间。每次录制以 100 毫秒为目标间隔，最多尝试采样 6000 次，实际时长随游戏帧率而变化。
@@ -43,8 +45,10 @@ python -B pbz_replay.py $trace.FullName
 ## 本地测试
 
 ```powershell
-python -B -m unittest -v
+python -B build_mod.py pbz --check
+python -B -m unittest -v test_telemetry test_pbz_monitor test_pbz_replay
 npx --yes --package=fengari-node-cli fengari tests/health_trace.lua
+npx --yes --package=fengari-node-cli fengari tests/adapter.lua
 ```
 
 在包含 Tk 的 Windows x64 Python 3.13 环境中可重新打包，生成文件位于 `dist/PBZ-Preview.exe`。
