@@ -9,17 +9,19 @@ from tkinter import messagebox
 
 from pbz_monitor import Monitor, mod_status, steam_game
 from pbz_replay import DamageReplay, Sample
+from pbz_link import Link, Journal
+from pbz_pairing import Pairing
 
 BASE = Path(__file__).resolve().parent
 BG, PANEL, EDGE = "#11151e", "#1b2230", "#2c3546"
 WHITE, MUTED, RED, GREEN = "#f3f5fc", "#a5b1c7", "#ff766e", "#64e0bf"
-WIDTH, HEIGHT = 512, 462
+WIDTH, HEIGHT = 512, 570
 
 
 class Preview:
     def __init__(self, root):
         self.root = root
-        root.title("影之刃零  ·  受击预览")
+        root.title("影之刃零  ·  郊狼连接")
         if (BASE / "PBZ.ico").is_file():
             root.iconbitmap(default=str(BASE / "PBZ.ico"))
         root.resizable(False, False)
@@ -29,6 +31,11 @@ class Preview:
                            bg=BG, highlightthickness=0)
         self.c.pack()
         self.monitor = Monitor(Path(os.environ["TEMP"]))
+        self.journal = Journal(Path(os.environ["LOCALAPPDATA"]) / "ohMyToy" / "PBZ")
+        self.link = Link(self.journal)
+        self.pairing = None
+        self.link.start("mock")
+        root.protocol("WM_DELETE_WINDOW", self.close)
         self.source = None
         self.demo = False
         self.last_frame = None
@@ -52,10 +59,10 @@ class Preview:
         return self.c.create_text(self.px(x), self.px(y), text=value, font=font,
                                   anchor=anchor, fill=color, tags=tag)
 
-    def button(self, x, width, caption, tag, action, primary=False):
+    def button(self, x, width, caption, tag, action, primary=False, y=363):
         fill, hover = (GREEN, "#94f1d6") if primary else ("#283345", "#36465c")
-        rect = self.box(x, 363, width, 46, 10, fill, tag)
-        self.text(x + width/2, 386, caption, 15, BG if primary else WHITE, True, "center", tag)
+        rect = self.box(x, y, width, 46, 10, fill, tag)
+        self.text(x + width/2, y+23, caption, 15, BG if primary else WHITE, True, "center", tag)
 
         def over(color, cursor):
             self.c.itemconfigure(rect, fill=color)
@@ -69,7 +76,7 @@ class Preview:
         points = [30,45, 37,45, 41,35, 47,54, 52,43, 60,43]
         self.c.create_line(*map(self.px, points), fill=BG, width=self.px(3), joinstyle="round")
         self.text(79, 33, "影之刃零", 19, WHITE, True)
-        self.text(80, 56, "受击预览   /   本地模拟", 12, MUTED)
+        self.text(80, 56, "后台日志   /   受击模拟", 12, MUTED)
         self.badge = self.text(488, 44, "", 13, GREEN, True, "e")
         self.box(24, 86, 464, 201, 18, PANEL)
         self.text(45, 114, "角色生命值", 14, MUTED)
@@ -84,7 +91,28 @@ class Preview:
         self.hint = self.text(256, 325, "", 14, WHITE, False, "center")
         self.button(24, 224, "启动游戏", "game", self.launch, True)
         self.button(264, 224, "回放示例", "demo", self.play_demo)
-        self.text(256, 435, "F9  开始或停止录制     ·     仅显示反馈，不连接设备", 12, MUTED, False, "center")
+        self.text(26, 441, "DG-LAB", 14, MUTED, True)
+        self.connection = self.text(486, 441, "", 14, GREEN, True, "e")
+        self.button(24, 224, "连接郊狼", "link", self.open_link, y=470)
+        self.button(264, 224, "查看日志", "logs", self.open_log, y=470)
+        self.text(256, 542, "F9  录制开关   ·   仅模拟端接收事件，实机只验证连接", 12, MUTED, False, "center")
+
+    def open_link(self):
+        if self.pairing and self.pairing.window.winfo_exists():
+            self.pairing.window.lift()
+        else:
+            self.pairing = Pairing(self.root, self.link, self.scale)
+
+    def open_log(self):
+        try:
+            os.startfile(str(self.journal.path))
+        except OSError:
+            os.startfile(str(self.journal.path.parent))
+
+    def close(self):
+        self.link.stop()
+        self.journal.close()
+        self.root.destroy()
 
     def refresh_mod(self):
         state = mod_status(steam_game())
@@ -99,6 +127,7 @@ class Preview:
     def update(self, sample, event):
         self.sample = sample
         if event:
+            self.link.hit(sample, event, "demo" if self.demo else "game")
             self.count += 1
             self.damage = event["damage"]
             self.flash_until = time.monotonic() + 0.65
@@ -139,11 +168,13 @@ class Preview:
         return last is not None and time.monotonic() - last < 2
 
     def tick(self):
+        self.c.itemconfigure(self.connection, text=self.link.poll())
         try:
             updates = self.monitor.poll()
             if updates and (self.demo or self.source != self.monitor.path):
                 self.reset()
                 self.source = self.monitor.path
+                self.journal.write("trace.start")
                 self.demo = False
             for sample, event in updates:
                 self.update(sample, event)

@@ -6,9 +6,19 @@ UE4SS 适配器在游戏线程只读采样本地玩家的生命值和暂停状�
 
 ## Windows 桌面版
 
-双击 `PBZ-Preview.exe` 即可使用，无需安装 Python。点击“回放示例”可离线检查一次 150 点掉血。实时预览需要本机已安装并启用下文的 UE4SS 和采样 Mod，桌面版不会修改游戏文件。
+从源码运行桌面版需要带 Tk 的 Windows x64 Python 3.13。在仓库根目录执行以下命令。
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -B pbz_desktop.py
+```
+
+也可按文末步骤生成单文件 `PBZ-Link.exe`，运行打包版无需安装 Python。桌面端默认启动本机模拟端。点击“回放示例”可检查一次 150 点掉血和模拟应答。实时预览需要本机已安装并启用下文的 UE4SS 和采样 Mod，桌面版不会修改游戏文件。
 
 点击“启动游戏”通过 Steam 打开游戏，或直接切回正在运行的游戏。进入存档后按 **F9** 开始采样，再按一次停止。采样期间优先显示游戏数据。连续两秒没有新数据时，窗口保留最后的血量和计数，下一份录制会自动重置。关闭窗口只退出预览。
+
+“连接郊狼”提供 App Socket V3、V4 和蓝牙直连入口。**当前版本仅向本机模拟端发送掉血事件**。实机路径用于验证连接，可能执行原项目的归零操作，尚未经过实体设备验收。“查看日志”可查看 `%LOCALAPPDATA%\ohMyToy\PBZ\events.log`，其中 `mock.ack` 表示模拟端收到事件。
 
 ## 回放一次实战掉血
 
@@ -45,15 +55,21 @@ python -B pbz_replay.py $trace.FullName
 ## 本地测试
 
 ```powershell
-python -B build_mod.py pbz --check
-python -B -m unittest -v test_telemetry test_pbz_monitor test_pbz_replay
+.\.venv\Scripts\python.exe -B build_mod.py pbz --check
+.\.venv\Scripts\python.exe -B -m unittest discover -v
 npx --yes --package=fengari-node-cli fengari tests/health_trace.lua
 npx --yes --package=fengari-node-cli fengari tests/adapter.lua
 ```
 
-在包含 Tk 的 Windows x64 Python 3.13 环境中可重新打包，生成文件位于 `dist/PBZ-Preview.exe`。
+## 打包 Windows 桌面版
+
+使用上面创建的虚拟环境。生成文件位于 `dist/PBZ-Link.exe`。
 
 ```powershell
-py -3.13 -m pip install pyinstaller==6.22.3 pillow==13.0.0
-py -3.13 build_windows.py
+.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+.\.venv\Scripts\python.exe -B build_windows.py
 ```
+
+## 第三方代码
+
+`manaka_devices/` 的连接模块改编自 [Manaka × DG-LAB Control Center](https://github.com/coffeeCookieMeo/manaka-dglab-control-center/tree/b3cebff62fd64b7a6ba497d317dccf3e248e05ff/python/manaka_devices)，版权归 1zhiguo 所有。相关代码和包含这些模块的构建产物须遵守[原项目非商业许可](manaka_devices/LICENSE.md)。仓库不包含游戏本体或 UE4SS 加载器。
