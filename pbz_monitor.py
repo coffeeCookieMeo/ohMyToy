@@ -1,4 +1,5 @@
 """Read only growing F9 traces. The monitor never opens a game process."""
+from contextlib import suppress
 import re
 from pathlib import Path
 
@@ -13,16 +14,11 @@ def steam_game():
     except OSError:
         return None
     libraries = [root]
-    try:
+    with suppress(OSError):
         vdf = (root / "steamapps/libraryfolders.vdf").read_text(encoding="utf-8")
         libraries.extend(Path(p.replace("\\\\", "\\")) for p in re.findall(r'"path"\s+"([^"]+)"', vdf))
-    except OSError:
-        pass
-    for library in libraries:
-        folder = library / "steamapps/common/PBZ/platform/steam"
-        if (folder / "PBZ.exe").is_file():
-            return folder
-    return None
+    folders = (lib / "steamapps/common/PBZ/platform/steam" for lib in libraries)
+    return next((folder for folder in folders if (folder / "PBZ.exe").is_file()), None)
 
 
 def mod_status(folder):
@@ -38,9 +34,8 @@ def mod_status(folder):
         config = (mods / "mods.txt").read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return "无法读取配置"
-    if not re.search(r"(?m)^\s*PBZHealthTrace\s*:\s*1\b", config):
-        return "采样 Mod 未启用"
-    return "Mod 已启用"
+    enabled = re.search(r"(?m)^\s*PBZHealthTrace\s*:\s*1\b", config)
+    return "Mod 已启用" if enabled else "采样 Mod 未启用"
 
 
 class Monitor(TraceMonitor):

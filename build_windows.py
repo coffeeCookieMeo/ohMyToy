@@ -19,9 +19,9 @@ image.save(icon)
 subprocess.run([
     sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm", "--onefile", "--windowed",
     "--noupx", "--name", "PBZ-Link", "--icon", str(icon), "--specpath", str(work),
-    "--collect-submodules", "websockets", "--collect-submodules", "bleak.backends.winrt",
-    "--collect-all", "winrt", "--hidden-import", "manaka_devices.dglab_v4_hub",
-    "--add-data", str(root / "manaka_devices/LICENSE.md") + ";manaka_devices",
+    "--exclude-module", "manaka_devices", "--exclude-module", "ohmytoy.devices",
+    "--exclude-module", "bleak", "--exclude-module", "winrt",
+    "--exclude-module", "websockets", "--exclude-module", "qrcode",
     "--workpath", str(work), "--distpath", str(out), "--exclude-module", "PIL",
     "--add-data", str(root / "examples/pbz-hit.jsonl") + ";examples",
     "--add-data", str(icon) + ";.", str(root / "pbz_desktop.py"),

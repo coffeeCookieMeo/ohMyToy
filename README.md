@@ -1,4 +1,8 @@
-# ohMyToy · UE 游戏生命值遥测
+# ohMyToy · 游戏与 DG-LAB 设备联动
+
+项目面向 DG-LAB 系列设备。默认桌面版提供《影之刃零》的掉血预览，所有联动都在进程内模拟。开发和回放无需硬件、手机 App、蓝牙或网络服务。新增游戏、规则或设备前请先看[架构与接入边界](ARCHITECTURE.md)。
+
+## 游戏采集
 
 UE4SS 适配器在游戏线程只读采样本地玩家的生命值和暂停状态，写入按游戏区分的 JSONL 文件。Python 回放工具从本地文件读取样本，在终端输出 `visual-hit` JSON。采样与离线回放都不依赖画面识别、网络或设备。
 
@@ -9,16 +13,16 @@ UE4SS 适配器在游戏线程只读采样本地玩家的生命值和暂停状�
 从源码运行桌面版需要带 Tk 的 Windows x64 Python 3.13。在仓库根目录执行以下命令。
 
 ```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -B pbz_desktop.py
+py -3.13 -B pbz_desktop.py
 ```
 
-也可按文末步骤生成单文件 `PBZ-Link.exe`，运行打包版无需安装 Python。桌面端默认启动本机模拟端。点击“回放示例”可检查一次 150 点掉血和模拟应答。实时预览需要本机已安装并启用下文的 UE4SS 和采样 Mod，桌面版不会修改游戏文件。
+也可按文末步骤生成单文件 `PBZ-Link.exe`，运行打包版无需安装 Python。点击“回放示例”可检查一次 150 点掉血和一次内存接收。实时预览需要本机已安装并启用下文的 UE4SS 和采样 Mod，桌面版不会修改游戏文件。
 
 点击“启动游戏”通过 Steam 打开游戏，或直接切回正在运行的游戏。进入存档后按 **F9** 开始采样，再按一次停止。采样期间优先显示游戏数据。连续两秒没有新数据时，窗口保留最后的血量和计数，下一份录制会自动重置。关闭窗口只退出预览。
 
-“连接郊狼”提供 App Socket V3、V4 和蓝牙直连入口。**当前版本仅向本机模拟端发送掉血事件**。实机路径用于验证连接，可能执行原项目的归零操作，尚未经过实体设备验收。“查看日志”可查看 `%LOCALAPPDATA%\ohMyToy\PBZ\events.log`，其中 `mock.ack` 表示模拟端收到事件。
+“暂停模拟”期间仍显示掉血和统计，恢复时不会补发暂停期间的通知。“查看日志”可查看 `%LOCALAPPDATA%\ohMyToy\PBZ\events.log`。其中 `mock.ack` 携带 `mode=memory` 时表示内存模拟器已接收，不能据此判断设备状态。
+
+郊狼配对已移到独立的 [pbz_pairing.py](pbz_pairing.py)，依赖单列在 [requirements-hardware.txt](requirements-hardware.txt)。此工具只用于可选的连接诊断，不接收游戏事件，也不随默认桌面版打包。原有配对过程可能执行归零操作。
 
 ## 回放一次实战掉血
 
@@ -55,17 +59,18 @@ python -B pbz_replay.py $trace.FullName
 ## 本地测试
 
 ```powershell
-.\.venv\Scripts\python.exe -B build_mod.py pbz --check
-.\.venv\Scripts\python.exe -B -m unittest discover -v
+py -3.13 -B build_mod.py pbz --check
+py -3.13 -B -S -m unittest discover -v
 npx --yes --package=fengari-node-cli fengari tests/health_trace.lua
 npx --yes --package=fengari-node-cli fengari tests/adapter.lua
 ```
 
 ## 打包 Windows 桌面版
 
-使用上面创建的虚拟环境。生成文件位于 `dist/PBZ-Link.exe`。
+生成文件位于 `dist/PBZ-Link.exe`。打包仅需要构建依赖。
 
 ```powershell
+py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
 .\.venv\Scripts\python.exe -B build_windows.py
 ```

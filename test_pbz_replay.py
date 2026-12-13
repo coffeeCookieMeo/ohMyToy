@@ -18,6 +18,15 @@ class CaptureTests(unittest.TestCase):
             replay_lines(trace, DamageReplay())
         self.assertEqual(json.loads(output.getvalue()), self.hit)
 
+    def test_whitespace_is_allowed_but_trailing_values_are_rejected(self):
+        line = self.capture.read_text(encoding="utf-8").splitlines()[0]
+        for row in (line, "  " + line + " \r\n", line + "\n"):
+            replay = DamageReplay()
+            replay_lines(io.StringIO(row), replay)
+            self.assertEqual(replay.previous, Sample.parse(json.loads(line)))
+        with self.assertRaisesRegex(ValueError, "line 2: Extra data"):
+            replay_lines(io.StringIO("\n" + line + "{}\n"), DamageReplay())
+
     def test_watch_skips_old_files_waits_for_newline_and_resets_on_new_trace(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

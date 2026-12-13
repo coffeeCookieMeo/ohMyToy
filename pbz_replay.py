@@ -1,19 +1,20 @@
 """Replay player-health telemetry into local, visual-only feedback records."""
 
 import argparse
+from contextlib import ExitStack
+from itertools import count
 import json
 import os
 import sys
 import time
 from pathlib import Path
 
-from telemetry.health import DamageReplay, Sample, game_id, trace_pattern
+from telemetry.health import DamageReplay, Sample, decode_line, game_id, trace_pattern
 
 
 def replay_lines(trace, replay, *, live=False):
     """Read available rows. A live writer may still be completing its last row."""
-    number = 0
-    while True:
+    for number in count(1):
         if live:
             offset = trace.tell()
         line = trace.readline()
@@ -22,11 +23,10 @@ def replay_lines(trace, replay, *, live=False):
         if live and not line.endswith("\n"):
             trace.seek(offset)
             return
-        number += 1
         if not line.strip():
             continue
         try:
-            event = replay.accept(Sample.parse(json.loads(line)))
+            event = replay.accept(Sample.parse(decode_line(line)))
         except ValueError as error:
             location = f"offset {offset}" if live else f"line {number}"
             raise ValueError(f"{location}: {error}") from error
@@ -41,14 +41,13 @@ def watch(directory, game="pbz"):
     seen = set(directory.glob(pattern))
     print("Waiting for a new F9 recording. Press Ctrl+C to quit.", file=sys.stderr, flush=True)
     trace = None
-    try:
+    with ExitStack() as files:
         while True:
             new = set(directory.glob(pattern)) - seen
             if new:
                 path = max(new, key=lambda p: p.stat().st_mtime_ns)
-                if trace:
-                    trace.close()
-                trace = path.open(encoding="utf-8")
+                files.close()
+                trace = files.enter_context(path.open(encoding="utf-8"))
                 replay = DamageReplay()
                 seen.update(new)
                 print(f"Following {path.name}", file=sys.stderr, flush=True)
@@ -56,9 +55,6 @@ def watch(directory, game="pbz"):
                 if trace:
                     replay_lines(trace, replay, live=True)
                 time.sleep(0.1)
-    finally:
-        if trace:
-            trace.close()
 
 
 def main():

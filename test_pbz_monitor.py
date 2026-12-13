@@ -36,6 +36,16 @@ class MonitorTests(unittest.TestCase):
             stream.write(self.rows[-1])
         self.assertEqual([event for _, event in monitor.poll()], [None])
 
+    def test_scan_ignores_directories_and_restarts_after_truncation(self):
+        (self.root / "pbz-health-folder.jsonl").mkdir()
+        monitor = Monitor(self.root)
+        self.assertEqual(monitor.sizes, {})
+        self.path.write_bytes(b"".join(self.rows))
+        self.assertEqual(len(monitor.poll()), 4)
+        self.path.write_bytes(self.rows[-1])
+        monitor.next_scan = 0
+        self.assertEqual([event for _, event in monitor.poll()], [None])
+
     def test_mod_check_requires_enabled_line(self):
         loader = self.root / "ue4ss"
         mods = loader / "Mods"

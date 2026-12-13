@@ -1,6 +1,8 @@
+"""Optional protocol suite. Only loopback peers and test doubles are used."""
 import asyncio
 import json
-import queue
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -8,12 +10,28 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from websockets.sync.client import connect
+try:
+    from websockets.sync.client import connect
+except ImportError as error:
+    raise unittest.SkipTest("Optional protocol suite needs requirements-hardware.txt") from error
+from ohmytoy.devices.coyote import CoyoteConnection
+from ohmytoy.feedback import preview_handlers
+from ohmytoy.ports import PreviewNotice
+from adapters.pbz import PBZSession
 from pbz_link import Link, Journal
 from pbz_monitor import Monitor
 from manaka_devices.dglab_bridge import DGLabBridge
 from manaka_devices.dglab_v4 import DGLabV4Bridge
 from manaka_devices.mock_v4 import MockV4App
+
+
+class ProtocolDependencyTests(unittest.TestCase):
+    def test_device_adapter_does_not_load_games_or_rules(self):
+        code = "import sys, ohmytoy.devices.coyote; print(*sys.modules, sep=chr(10))"
+        loaded = subprocess.check_output([sys.executable, "-B", "-c", code], text=True,
+                                         cwd=Path(__file__).resolve().parents[1])
+        forbidden = ("pbz_", "adapters", "telemetry", "ohmytoy.feedback", "ohmytoy.events", "tkinter")
+        self.assertFalse(any(name.startswith(forbidden) for name in loaded.splitlines()))
 
 
 def wait_for(check, timeout=5):
@@ -35,6 +53,48 @@ class LinkTests(unittest.TestCase):
         self.link = Link(journal)
         self.addCleanup(self.link.stop)
 
+    def test_disconnected_preview_is_not_replayed_on_reconnect(self):
+        connection = CoyoteConnection(self.link.log)
+        self.addCleanup(connection.stop)
+        session = PBZSession(Monitor(self.root), preview_handlers(connection), self.link.log,
+                             mode=lambda: connection.mode)
+        demo = Path(__file__).resolve().parents[1] / "examples/pbz-hit.jsonl"
+        session.play_demo(demo)
+        self.assertEqual(session.count, 1)
+        self.assertFalse(connection.pending)
+        connection.start("mock")
+        wait_for(lambda: connection.poll() and connection.bridge.connected)
+        session.play_demo(demo)
+        wait_for(lambda: connection.poll() and not connection.pending)
+        self.assertEqual(connection.bridge.receipts, 1)
+        self.assertFalse(connection.bridge.peer.pulses())
+        self.assertFalse(connection.bridge.peer.strengths())
+
+    def test_no_preview_for_any_hardware_transport_or_mislabeled_driver(self):
+        connection = CoyoteConnection(self.link.log)
+        for mode in ("ble", "v3", "v4", "mock"):
+            with self.subTest(mode=mode):
+                connection.mode = mode
+                connection.bridge = SimpleNamespace(connected=True)
+                self.assertFalse(connection.offer_preview(PreviewNotice(1, "game", ())))
+                self.assertFalse(connection.pending)
+
+    def test_ble_scan_waits_for_ready_and_does_not_survive_stop(self):
+        with patch("ohmytoy.devices.coyote.CoyoteBleBridge") as driver:
+            bridge = driver.return_value
+            bridge.connected = bridge.server_ready = False
+            bridge.scan.return_value = True
+            self.link.start("ble")
+            self.link.poll()
+            bridge.scan.assert_not_called()
+            bridge.server_ready = True
+            self.link.poll()
+            self.link.poll()
+            bridge.scan.assert_called_once_with()
+            self.link.stop()
+            self.assertEqual(self.link.poll(), "未连接")
+            bridge.stop.assert_called_once_with()
+
     def test_loopback_from_trace_to_receipt(self):
         self.link.start("mock")
         b = self.link.bridge
@@ -42,7 +102,7 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(b.listen_host, "127.0.0.1")
         monitor = Monitor(self.root)
         trace = self.root / "pbz-health-play.jsonl"
-        trace.write_bytes((Path(__file__).parent / "examples/pbz-hit.jsonl").read_bytes())
+        trace.write_bytes((Path(__file__).resolve().parents[1] / "examples/pbz-hit.jsonl").read_bytes())
         for sample, event in monitor.poll():
             if event:
                 self.link.hit(sample, event, "trace")
@@ -69,7 +129,9 @@ class LinkTests(unittest.TestCase):
         wait_for(self.link.devices)
         self.assertEqual(len(self.link.devices()), 1)
         self.assertFalse(b.connected)
-        b.select_device(*self.link.devices()[0][1])
+        self.assertIsNone(self.link.pairing_url())
+        self.assertFalse(self.link.select(0, [("stale", ("old", "device"))]))
+        self.assertTrue(self.link.select(0, self.link.devices()))
         wait_for(lambda: b.connected)
         self.link.hit(SimpleNamespace(seq=1, hp=85), {"damage": 15}, "demo")
         self.assertFalse(self.link.pending)

@@ -1,8 +1,22 @@
 """Game-independent JSONL health samples, damage detection and incremental file reading."""
+from contextlib import suppress
+from fnmatch import fnmatch
 import json
+import os
 import re
 import time
 from dataclasses import dataclass
+
+_decoder = json.JSONDecoder()
+
+
+def decode_line(line):
+    """Fast path for recorder JSONL. Preserve strict parsing for other input."""
+    if isinstance(line, str) and line.startswith("{"):
+        value, end = _decoder.raw_decode(line)
+        if line[end:] in ("\n", ""):
+            return value
+    return json.loads(line)
 
 
 def game_id(value):
@@ -23,14 +37,18 @@ class Sample:
     max_hp: int
     active: bool
 
+    def follows(self, previous):
+        return (self.active and self.seq == previous.seq + 1 and self.life == previous.life
+                and self.max_hp == previous.max_hp)
+
     @classmethod
     def parse(cls, row):
         if not isinstance(row, dict):
             raise ValueError("expected a JSON object")
-        keys = ("life", "seq", "hp", "max_hp", "active")
-        if not all(key in row for key in keys):
-            raise ValueError("missing sample field")
-        sample = cls(*(row[key] for key in keys))
+        try:
+            sample = cls(row["life"], row["seq"], row["hp"], row["max_hp"], row["active"])
+        except KeyError:
+            raise ValueError("missing sample field") from None
         if not isinstance(sample.life, str) or not sample.life.strip():
             raise ValueError("life must identify the current player life")
         if type(sample.seq) is not int or sample.seq < 0:
@@ -53,26 +71,26 @@ class DamageReplay:
         if previous is not None and sample.seq <= previous.seq:
             return None
         self.previous = sample
-        if (
-            previous is None
-            or sample.seq != previous.seq + 1
-            or not (sample.active and previous.active)
-            or sample.life != previous.life
-            or sample.max_hp != previous.max_hp
-            or sample.hp >= previous.hp
-        ):
+        if previous is None or sample.hp >= previous.hp or not previous.active or not sample.follows(previous):
             return None
-        return {
-            "type": "visual-hit",
-            "seq": sample.seq,
-            "damage": previous.hp - sample.hp,
-            "hp": sample.hp,
-        }
+        return {"type": "visual-hit", "seq": sample.seq, "damage": previous.hp - sample.hp, "hp": sample.hp}
+
+
+def replay_samples(path):
+    """Yield the same updates as a live monitor with an independent baseline."""
+    replay = DamageReplay()
+    with path.open(encoding="utf-8") as trace:
+        for line in trace:
+            sample = Sample.parse(decode_line(line))
+            event = replay.accept(sample)
+            if sample is replay.previous:
+                yield sample, event
 
 
 class TraceMonitor:
     def __init__(self, directory, game):
         self.pattern = trace_pattern(game)
+        self.game = game
         self.directory = directory
         self.path = None
         self.offset = 0
@@ -83,29 +101,26 @@ class TraceMonitor:
 
     def scan(self):
         sizes = {}
-        for path in self.directory.glob(self.pattern):
-            try:
-                if path.is_file() and not path.is_symlink():
-                    sizes[path] = path.stat().st_size
-            except OSError:
-                continue
+        with suppress(OSError), os.scandir(self.directory) as entries:
+            for entry in entries:
+                if fnmatch(entry.name, self.pattern):
+                    with suppress(OSError):
+                        if entry.is_file(follow_symlinks=False):
+                            sizes[self.directory / entry.name] = entry.stat(follow_symlinks=False).st_size
         return sizes
 
     def poll(self):
         now = time.monotonic()
         if now >= self.next_scan:
-            sizes = self.scan()
-            previous = self.sizes
-            changed = [p for p, size in sizes.items() if previous.get(p) != size]
-            self.sizes = sizes
+            previous, self.sizes = self.sizes, self.scan()
+            changed = [p for p, size in self.sizes.items() if previous.get(p) != size]
             self.next_scan = now + 0.5
             if changed:
                 path = max(changed, key=lambda p: (p != self.path, p.stat().st_mtime_ns))
-                if path != self.path or sizes[path] < self.offset:
+                if path != self.path or self.sizes[path] < self.offset:
                     # Skip history if attaching to an already active session.
-                    self.offset = previous.get(path, 0) if path != self.path else 0
-                    if self.offset > sizes[path]:
-                        self.offset = 0
+                    history = previous.get(path, 0) if path != self.path else 0
+                    self.offset = history if history <= self.sizes[path] else 0
                     self.path = path
                     self.replay = DamageReplay()
                     self.last_update = None

@@ -14,6 +14,9 @@ from urllib.parse import urlsplit
 
 import websockets
 
+# Keep the original loopback RPC name for compatibility with recorded tests.
+PREVIEW_METHOD = "pbz.simulated_hit"
+
 
 def mock_device(kind: str = "COYOTE_020", slot: str = "coyote") -> dict:
     props = {"connectState": "connected", "intensityA": 0, "intensityB": 0}
@@ -122,7 +125,7 @@ class MockV4App:
         else:
             if method == "devices.get":
                 result = {"devices": deepcopy(self.devices)}
-            elif method == "pbz.simulated_hit":
+            elif method == PREVIEW_METHOD:
                 result = {"received": data["seq"]}
             elif method == "device.op":
                 result = {"type": data["t"], "slotId": data["s"], "channel": data["c"], "reason": reason}

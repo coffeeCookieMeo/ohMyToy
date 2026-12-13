@@ -1,3 +1,2 @@
-bleak==3.0.2
-qrcode==8.2
-websockets==15.0.1
+# Base preview and tests use only Python 3.13 with Tk.
+# Optional pairing tools use requirements-hardware.txt.

@@ -1,15 +1,16 @@
-"""Connection settings shared by the packaged and source builds."""
+"""Optional connection diagnostics. No game session or event subscription."""
+import os
+from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, ttk
-import qrcode
-
-from pbz_link import interfaces
 
 ROUTES = {"mock": "本机模拟端", "v4": "App Socket V4", "v3": "App Socket V3", "ble": "蓝牙直连"}
 BG, FG, GREEN = "#11151e", "#e5ecf6", "#64e0bf"
 
 
 def qr_image(root, url, scale):
+    import qrcode
+
     qr = qrcode.QRCode(border=4)
     qr.add_data(url)
     qr.make(fit=True)
@@ -21,21 +22,21 @@ def qr_image(root, url, scale):
 
 
 class Pairing:
-    def __init__(self, root, link, scale):
+    def __init__(self, root, link, scale, *, standalone=False):
         self.link, self.scale = link, scale
-        self.window = win = tk.Toplevel(root)
+        self.window = win = root if standalone else tk.Toplevel(root)
         win.title("郊狼连接")
         win.resizable(False, False)
         win.configure(bg=BG, padx=20, pady=16)
-        win.transient(root)
+        if not standalone:
+            win.transient(root)
         self.options = []
         self.current_qr = ""
-        self.scan_pending = False
-        self.addresses = interfaces()
+        self.addresses = []
         self.label("郊狼连接", 16).pack(anchor="w")
-        self.label("可单独验证连接。掉血事件只发给本机模拟端。").pack(anchor="w", pady=(5, 12))
+        self.label("独立连接诊断，不接收游戏事件。").pack(anchor="w", pady=(5, 12))
         self.route = self.combo(list(ROUTES.values()))
-        self.route.current(list(ROUTES).index(link.mode) if link.bridge else 0)
+        self.route.current(list(ROUTES).index(link.mode) if link.mode in ROUTES else 0)
         self.route.bind("<<ComboboxSelected>>", self.changed)
         self.address = self.combo([r["label"] for r in self.addresses])
         self.actions = tk.Frame(win, bg=BG)
@@ -78,6 +79,12 @@ class Pairing:
 
     def changed(self, *_):
         if self.mode() in ("v3", "v4"):
+            self.addresses = self.link.interfaces()
+            self.address.configure(values=[row["label"] for row in self.addresses])
+            if self.addresses:
+                self.address.current(0)
+            else:
+                self.address.set("")
             self.address.pack(before=self.actions, fill="x", pady=3)
         else:
             self.address.pack_forget()
@@ -87,42 +94,35 @@ class Pairing:
         mode = self.mode()
         ip = ""
         if mode in ("v3", "v4"):
-            if self.address.current() < 0:
+            if not 0 <= self.address.current() < len(self.addresses):
                 messagebox.showinfo("网络", "未找到局域网网卡。请连接与手机相同的网络后重新打开此窗口。", parent=self.window)
                 return
             ip = self.addresses[self.address.current()]["address"]
-        self.scan_pending = mode == "ble"
         try:
             self.link.start(mode, ip)
         except (OSError, ValueError) as exc:
             messagebox.showerror("连接失败", str(exc), parent=self.window)
 
     def disconnect(self):
-        self.scan_pending = False
         self.link.stop()
 
     def select(self):
-        index = self.choices.current()
-        if 0 <= index < len(self.options) and self.link.devices() == self.options:
-            self.link.error = ""
-            self.link.bridge.select_device(*self.options[index][1])
+        self.link.select(self.choices.current(), self.options)
 
     def refresh(self):
-        link, b = self.link, self.link.bridge
-        if self.scan_pending and link.mode == "ble" and b.server_ready:
-            self.scan_pending = not b.scan()
+        link = self.link
         self.state.configure(text=ROUTES.get(link.mode, "离线") + "  ·  " + link.state())
         url, hint = "", "选择连接方式，点击上方按钮启动。"
         if link.mode in ("v3", "v4"):
-            if not b.connected and not getattr(b, "app_connected", False):
-                url = b.qr_url
+            url = link.pairing_url()
+            if url is not None:
                 hint = "仅在可信局域网使用。请用 DG-LAB App 的 Socket 功能扫描，勿分享二维码。"
             else:
                 hint = "V3 仅确认 App 配对。" if link.mode == "v3" else "只列出郊狼设备。选中后会执行原项目的归零确认。"
         elif link.mode == "ble":
             hint = "选择设备后建立蓝牙连接并归零。重新扫描前会断开当前连接。"
         elif link.mode == "mock":
-            hint = "回到主窗口点击「回放示例」，或在游戏内按 F9。模拟应答会写入事件日志。"
+            hint = "此处仅验证本机协议握手。游戏回放在独立的事件预览窗口运行。"
         if self.current_qr != url:
             self.current_qr = url
             self.image = qr_image(self.window, url, self.scale) if url else None
@@ -138,3 +138,28 @@ class Pairing:
             else:
                 self.picker.pack_forget()
         self.window.after(250, self.refresh)
+
+
+def main():
+    from ohmytoy.devices.coyote import CoyoteConnection
+    from ohmytoy.journal import Journal
+
+    root = tk.Tk()
+    journal = Journal(Path(os.environ["LOCALAPPDATA"]) / "ohMyToy" / "pairing")
+    link = CoyoteConnection(journal)
+
+    def poll():
+        link.poll()
+        root.after(100, poll)
+
+    try:
+        Pairing(root, link, max(1, root.winfo_fpixels("1i") / 96), standalone=True)
+        poll()
+        root.mainloop()
+    finally:
+        link.stop()
+        journal.close()
+
+
+if __name__ == "__main__":
+    main()
